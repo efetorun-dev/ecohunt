@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#090D12"><title>EcoHunt (ToplaKazan) · Hafta 1 · v0.1.6</title>
+<meta name="description" content="EcoHunt okul içi ve dış mekân atık toplama prototipi. Hafta 1 demo sürümü.">
+<link rel="icon" href="./icon.svg" type="image/svg+xml">
+<link rel="manifest" href="./manifest.webmanifest">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+:root{--bg:#090D12;--c:#121820;--b:#1F2937;--g:#10B981;--o:#F97316;--r:#EF4444;--a:#F59E0B;--m:#9CA3AF}
+*{box-sizing:border-box}body{margin:0;background:#04060a;color:#E5E7EB;font:13px system-ui,sans-serif;display:flex;justify-content:center}
+#app{width:100%;max-width:480px;height:100dvh;display:flex;flex-direction:column;position:relative;overflow:hidden;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);background:repeating-linear-gradient(0deg,#ffffff07 0 1px,transparent 1px 24px),repeating-linear-gradient(90deg,#ffffff07 0 1px,transparent 1px 24px),var(--bg)}
+button,select,input{font:inherit;min-height:44px;border-radius:8px;border:1px solid var(--b);background:var(--c);color:inherit;padding:0 10px}
+button.on,button.p{background:var(--g);color:#022;border:0;font-weight:700}button:disabled{opacity:.4}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:4px 8px}
+.bd{border:1px solid var(--b);border-radius:99px;padding:2px 8px;color:var(--m)}
+.card{background:var(--c);border:1px solid var(--b);border-radius:10px;padding:8px;margin:6px 8px}
+.seg{display:flex;gap:4px}.seg button{flex:1;padding:0 4px}.g2{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin:6px 0}
+#main{flex:1;overflow:auto}#nav{display:flex;border-top:1px solid var(--b)}#nav button{flex:1;border-radius:0;border:0}
+.md{position:absolute;inset:0;background:#000d;z-index:50;display:none;overflow:auto;padding:10px}.md.on{display:block}
+#mc{background:var(--c);border:1px solid var(--b);border-radius:12px;padding:10px}
+#fh canvas,#fh video{width:100%;display:block;border-radius:8px}img{max-width:100%}
+#omap{height:300px;background:repeating-linear-gradient(0deg,#1F293755 0 1px,transparent 1px 20px),repeating-linear-gradient(90deg,#1F293755 0 1px,transparent 1px 20px),#0b1118}
+.pulse{animation:pu 1.6s infinite;transform-box:fill-box;transform-origin:center}@keyframes pu{from{opacity:.9;transform:scale(1)}to{opacity:0;transform:scale(2.6)}}
+table{width:100%;border-collapse:collapse;font-size:11px}td,th{border-bottom:1px solid var(--b);padding:3px;text-align:left}
+#toast{position:absolute;left:8px;right:8px;bottom:70px;background:#000e;border:1px solid var(--a);border-radius:8px;padding:8px;display:none;z-index:99}h3{margin:4px 0}
+</style></head>
+<body><div id="app">
+<div id="top"></div>
+<div class="card" id="test"><div style="color:var(--a);font-weight:700;margin:2px 0 6px">TEST MODU · Simülasyon kontrolleri gerçek GPS değildir.</div><div class="seg"><button data-a="gm" data-v="IN">ALAN İÇİ</button><button data-a="gm" data-v="BORDER">SINIRDA</button><button data-a="gm" data-v="OUT">ALAN DIŞI</button></div>
+<div class="row">GPS ±<b id="av">6</b> m <input type="range" id="acc" min="4" max="40" value="6" style="flex:1;min-height:30px;padding:0"></div>
+<div class="seg"><button data-a="g1">Tek Okuma Gönder</button><button data-a="g3">3 Dışarıda Simüle Et</button></div><div class="seg" style="margin-top:4px"><button data-a="realgps" style="width:100%">Gerçek GPS Konumumu Oku</button></div><div id="gc" style="color:var(--m);margin-top:4px"></div><div id="gpsmsg" role="status" aria-live="polite" style="color:var(--m);margin-top:4px">Gerçek GPS konumu okunmadı.</div></div>
+<div id="main"><div id="maps"><div id="tabs" class="row"></div><div id="inwrap"></div>
+<div id="outwrap"><div class="row"><span id="gb" class="bd"></span><span id="gs" class="bd"></span></div><div id="lk"></div><div id="omap"></div><div id="rts" class="row"></div></div>
+<div id="side"></div></div><div id="lab"></div></div>
+<div id="nav"><button data-a="nav" data-v="spot">GÖZCÜ</button><button data-a="nav" data-v="op">SAHA OPERATÖRÜ</button><button data-a="nav" data-v="lab">LAB &amp; VERİ</button></div>
+<div class="md" id="md"><div id="mc"></div></div><div class="md" id="login"></div><div id="toast"></div>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const errs=[];function logErr(k,e){errs.push({ts:new Date().toISOString(),k,m:String(e&&e.message||e)})}
+window.onerror=(m,s,l)=>{logErr('window',m+' @'+l)};
+window.addEventListener('unhandledrejection',e=>{logErr('promise',e&&e.reason)});
+const $=s=>document.querySelector(s),esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const SITE_CONFIG={privacyMode:'anonymous',
+ labels:{anonymous:{site:'5 Katlı Eğitim Binası',street:'Temsili Pilot Alan (250 m)'},pilot:{site:'Pilot Okul Binası (5 Kat)',street:'Okul Çevresi Pilot Alanı'}},
+ zones:{bodrum:{name:'Bodrum',group:'kontrol',qrToken:'QR-BDR-41C9'},zemin:{name:'Zemin',group:'kontrol',qrToken:'QR-ZMN-7F3A'},kat_1:{name:'1. Kat',group:'deney',qrToken:'QR-K01-2B8D'},kat_2:{name:'2. Kat',group:'deney',qrToken:'QR-K02-9E10'},kat_3:{name:'3. Kat',group:'kontrol',qrToken:'QR-K03-5A77'},arka_avlu:{name:'Arka Kantin Avlusu',group:'deney',qrToken:'QR-AVL-C3D2'}},
+ routes:{pilot_street:{name:'Pilot Sokak Hattı',active:true,isPlaceholder:true,polygon:[[41.02762,28.97396],[41.02762,28.97444],[41.02538,28.97444],[41.02538,28.97396]]},
+  belgrad_ormani:{name:'Belgrad Ormanı',active:false},kabak_koyu:{name:'Kabak Koyu',active:false},olimpos:{name:'Olimpos',active:false}}};
+const C=SITE_CONFIG,DEN={az:'Az',obek:'Öbek',yigin:'Yığın'},TYP={kagit:'Kağıt',plastik:'Plastik',metal:'Metal/Cam',karisik:'Karışık'};
+const S={user:null,view:'spot',tab:'in',zone:'kat_1',planZone:'kat_1',qr:{},gm:'IN',acc:6,sp:null,v:null,busy:{},vToken:0,camToken:0};
+const FLOORPLAN_KEY='ecohunt_floorplans_v1';let floorPlans={};
+function loadFloorPlans(){try{const x=JSON.parse(localStorage.getItem(FLOORPLAN_KEY)||'{}');if(x&&typeof x==='object')floorPlans=x}catch(e){logErr('floorplans',e);floorPlans={}}}
+async function importFloorPlan(file){if(!file)return;if(!file.type.startsWith('image/'))return toast('Lütfen PNG, JPG veya WebP görseli seçin.');const url=URL.createObjectURL(file);try{const im=await loadImg(url),scale=Math.min(1,1400/Math.max(im.width,im.height)),c=mkc(Math.max(1,Math.round(im.width*scale)),Math.max(1,Math.round(im.height*scale)));c.getContext('2d').drawImage(im,0,0,c.width,c.height);let data=c.toDataURL('image/jpeg',.72);if(data.length>950000){const k=.72,sm=mkc(Math.round(c.width*k),Math.round(c.height*k));sm.getContext('2d').drawImage(c,0,0,sm.width,sm.height);data=sm.toDataURL('image/jpeg',.65)}if(data.length>950000)throw new Error('Görsel yerel kayıt sınırını aşıyor; daha küçük bir görsel deneyin.');floorPlans[S.planZone]=data;localStorage.setItem(FLOORPLAN_KEY,JSON.stringify(floorPlans));toast(C.zones[S.planZone].name+' krokisi bu cihazda kaydedildi.');render()}catch(e){logErr('floorplan-import',e);toast(e.message||'Kroki yüklenemedi.')}finally{URL.revokeObjectURL(url)}}
+let ori=null;window.addEventListener('deviceorientation',e=>{if(e.alpha!=null)ori=e.alpha});
+const today=()=>new Date().toLocaleDateString('sv-SE',{timeZone:'Europe/Istanbul'}),lg=x=>x>=160?'Koruyucu':x>=80?'Zümrüt':x>=30?'Gümüş':'Bronz';
+const dn=n=>C.privacyMode==='anonymous'&&!/^(Katılımcı_\d+|K_\d+)$/.test(n)?'Katılımcı_'+(10+[...n].reduce((a,c)=>a+c.charCodeAt(0),0)%90):n;
+const zn=z=>z==='pilot_street'?C.labels[C.privacyMode].street:C.zones[z].name;
+const pcol=p=>p.status==='cleaned'?'#10B981':p.status==='review'?'#F59E0B':p.density==='yigin'?'#EF4444':'#F97316';
+const seg=(a,o,c)=>'<div class="seg">'+Object.entries(o).map(([k,v])=>`<button data-a="${a}" data-v="${k}" class="${k==c?'on':''}">${v}</button>`).join('')+'</div>';
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>t.style.display='none',3200)}
+function modal(h){$('#mc').innerHTML=h;$('#md').classList.add('on')}
+const loadImg=s=>new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=()=>rej(new Error('Görsel yüklenemedi'));i.src=s}),mkc=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+
+function rnd(s){return()=>(s=(s*1664525+1013904223)>>>0)/4294967296}
+function scene(o){const W=240,H=180,c=mkc(W,H),g=c.getContext('2d'),r=rnd(o.bg*7919+13);g.save();g.translate(o.shift||0,0);
+ const wl=30+r()*40;g.fillStyle=`hsl(${(r()*60+180)|0},12%,${wl}%)`;g.fillRect(-10,0,W+20,H);
+ const vx=60+r()*120,vy=60+r()*20;g.fillStyle=`hsl(30,10%,${100-wl-15}%)`;g.beginPath();g.moveTo(-10,H);g.lineTo(vx-30,vy+10);g.lineTo(vx+30,vy+10);g.lineTo(W+10,H);g.fill();
+ for(let i=0;i<7;i++){g.fillStyle=`hsl(0,0%,${(10+r()*80)|0}%)`;g.fillRect(r()*W,vy-40+r()*30,10+r()*40,30+r()*35)}
+ g.strokeStyle='#0006';for(let i=0;i<6;i++){g.beginPath();g.moveTo(vx,vy+10);g.lineTo(r()*W*1.4-30,H);g.stroke()}
+ if(o.waste){const q=rnd(o.w*104729+5),n={az:4,obek:10,yigin:22}[o.den]||8,P={kagit:['#fafafa','#e5e7eb'],plastik:['#2563eb','#f43f5e','#fde047'],metal:['#d1d5db','#10b981','#78350f'],karisik:['#fafafa','#2563eb','#78350f','#f43f5e']}[o.tp]||['#fff'];
+  for(let i=0;i<n;i++){g.fillStyle=P[i%P.length];g.save();g.translate(120+(q()-.5)*(60+n*2),98+(q()-.5)*(36+n));g.rotate(q()*6);g.fillRect(-9,-6,18,12);g.strokeStyle='#000';g.strokeRect(-9,-6,18,12);g.restore()}}
+ g.restore();g.fillStyle=`rgba(0,0,0,${1-(o.light||1)})`;g.fillRect(0,0,W,H);
+ g.fillStyle='#fff';g.font='8px monospace';g.fillText((o.label||'')+' '+new Date().toLocaleString('tr-TR'),4,10);return c}
+function gray(c){const t=mkc(32,32),g=t.getContext('2d');g.drawImage(c,0,0,32,32);const d=g.getImageData(0,0,32,32).data,o=new Float32Array(1024);for(let i=0;i<1024;i++)o[i]=.299*d[i*4]+.587*d[i*4+1]+.114*d[i*4+2];return o}
+function hashOf(a){const co=[];for(let v=0;v<8;v++)for(let u=0;u<8;u++){let s=0;for(let y=0;y<32;y++)for(let x=0;x<32;x++)s+=a[y*32+x]*Math.cos((2*x+1)*u*Math.PI/64)*Math.cos((2*y+1)*v*Math.PI/64);co.push(s)}
+ const m=co.slice(1).sort((p,q)=>p-q)[31];let h='';for(let i=0;i<64;i+=4){let n=0;for(let j=0;j<4;j++)n=n*2+(co[i+j]>m?1:0);h+=n.toString(16)}return h}
+const ham=(a,b)=>{let n=0;for(let i=0;i<16;i++){let x=parseInt(a[i],16)^parseInt(b[i],16);while(x){n+=x&1;x>>=1}}return n};
+function ssim(a,b){let bg=0,nb=0,ce=0,nc=0,al=0;for(let by=0;by<4;by++)for(let bx=0;bx<4;bx++){const ix=[];for(let y=0;y<8;y++)for(let x=0;x<8;x++)ix.push((by*8+y)*32+bx*8+x);
+ let ma=0,mb=0;ix.forEach(i=>{ma+=a[i];mb+=b[i]});ma/=64;mb/=64;let va=0,vb=0,cv=0;ix.forEach(i=>{va+=(a[i]-ma)**2;vb+=(b[i]-mb)**2;cv+=(a[i]-ma)*(b[i]-mb)});va/=63;vb/=63;cv/=63;
+ const s=((2*ma*mb+6.5)*(2*cv+58.5))/((ma*ma+mb*mb+6.5)*(va+vb+58.5));al+=s;if(bx>0&&bx<3&&by>0&&by<3){ce+=s;nc++}else{bg+=s;nb++}}return{bg:bg/nb,center:ce/nc,all:al/16}}
+async function verify(pin,frame,dA){const t0=performance.now(),im=await loadImg(pin.beforePhoto),bc=mkc(240,180);bc.getContext('2d').drawImage(im,0,0,240,180);
+ const ga=gray(bc),gb=gray(frame),hd=ham(hashOf(ga),hashOf(gb)),s=ssim(ga,gb),cc=1-s.center,minCc={az:0.08,obek:0.18,yigin:0.26}[pin.density]||0.18;let d='ONAYLANDI',why='Üç aşamalı doğrulama başarıyla geçildi.';
+ if(hd<=4&&s.all>.98){d='REDDEDİLDİ';why='KOPYA FOTOĞRAF ŞÜPHESİ (pHash <= 4 ve tam kare SSIM > 0,98)'}
+ else if(s.bg<.45){d='REDDEDİLDİ';why='FARKLI MEKÂN (arka plan SSIM < 0,45)'}
+ else if(cc<minCc&&s.bg>.75){d='REDDEDİLDİ';why='ATIK KALDIRILMAMIŞ OLABİLİR (merkez değişim düşük, kenarlar aynı)'}
+ else if(Math.abs(dA)>15){d='İNCELEME KUYRUĞU';why='Açı farkı ±15° toleransını aştı'}
+ else if(pin.zone==='pilot_street'&&locked()){d='İNCELEME KUYRUĞU';why='Sınırda / doğrulanmamış GPS konumu'}
+ return{hd,ssimBg:+s.bg.toFixed(3),centerChange:+cc.toFixed(3),minCc,dAngle:dA,ms:+(performance.now()-t0).toFixed(1),decision:d,why}}
+
+const GeoEngine=(()=>{const poly=()=>C.routes.pilot_street.polygon,st={buf:[],state:'IN',out:0,inCnt:0,rw:0,hw:0,last:null};
+ function pip(p,pg){let c=false;for(let i=0,j=pg.length-1;i<pg.length;j=i++){const[yi,xi]=pg[i],[yj,xj]=pg[j];if((yi>p[0])!=(yj>p[0])&&p[1]<(xj-xi)*(p[0]-yi)/(yj-yi)+xi)c=!c}return c}
+ function dEdge(p,pg){let best=1e9;const k=Math.cos(p[0]*Math.PI/180)*111320,T=q=>[(q[1]-p[1])*k,(q[0]-p[0])*111320];
+  for(let i=0;i<pg.length;i++){const a=T(pg[i]),b=T(pg[(i+1)%pg.length]),dx=b[0]-a[0],dy=b[1]-a[1],t=Math.max(0,Math.min(1,-(a[0]*dx+a[1]*dy)/(dx*dx+dy*dy)));best=Math.min(best,Math.hypot(a[0]+t*dx,a[1]+t*dy))}return best}
+ function classify(sm,acc){const pg=poly(),ins=pip(sm,pg),d=ins?0:dEdge(sm,pg),cls=ins?'IN':(d<=Math.max(10,Math.min(acc,15))?'BORDER':'OUT');return{ins,d,cls}}
+ function stepTransition(cls,d){
+  if(cls==='BORDER'){st.state='BORDER';st.out=0;st.inCnt=0;return}
+  if(cls==='OUT'){
+   st.inCnt=0;
+   if(st.state==='IN'){
+    if(d>18){st.out++;if(st.out>=3){st.state='OUT'}}
+    else{st.state='BORDER';st.out=0}
+   }else{st.state='OUT';st.out=0}
+   return;
+  }
+  if(cls==='IN'){
+   st.out=0;
+   if(st.state==='BORDER'||st.state==='OUT'||st.state==='INVALID'){
+    st.inCnt++;
+    if(st.inCnt>=2){st.state='IN';st.inCnt=0}
+   }else{st.state='IN';st.inCnt=0}
+  }
+ }
+ function feed(p,acc,truth,resetBuf){const pg=poly(),raw=pip(p,pg)?'IN':'OUT';if(truth==='IN'&&raw==='OUT')st.rw++;
+  if(resetBuf)st.buf=[];
+  if(acc>30){st.state='INVALID';st.out=0;st.inCnt=0;st.last={acc,invalid:true,raw,sm:st.last&&st.last.sm?st.last.sm:p};return st.last}
+  st.buf.push({p,acc});if(st.buf.length>5)st.buf.shift();const w=st.buf.map(b=>1/(b.acc*b.acc)),sw=w.reduce((a,b)=>a+b,0);
+  const sm=[0,1].map(k=>st.buf.reduce((s,b,i)=>s+w[i]*b.p[k],0)/sw),{d,cls}=classify(sm,acc);
+  stepTransition(cls,d);
+  if(truth==='IN'&&(st.state==='OUT'||st.out>0))st.hw++;
+  st.last={acc,d,cls,raw,sm,invalid:false};return st.last}
+ function reeval(acc){if(!st.last||!st.last.sm)return;const sm=st.last.sm,raw=st.last.raw;
+  if(acc>30){st.state='INVALID';st.out=0;st.inCnt=0;st.last={...st.last,acc,invalid:true};return st.last}
+  const{d,cls}=classify(sm,acc);
+  stepTransition(cls,d);
+  st.last={acc,d,cls,raw,sm,invalid:false};return st.last}
+ return{st,feed,reeval,pip,dEdge}})();
+
+const CollusionGuard={TH:2,pairs(){const m={};DB.verifications.list().filter(v=>v.decision==='ONAYLANDI'&&v.mode==='eslesik').forEach(v=>{const k=v.spotterId+'>'+v.cleanerId;m[k]=(m[k]||0)+1});return m},
+ apply(sp,cl,mode){if(mode!=='eslesik')return{factor:1,mutual:0};const p=this.pairs(),mutual=(p[sp+'>'+cl]||0)+(p[cl+'>'+sp]||0)+1;if(mutual<=this.TH)return{factor:1,mutual};
+  const f=1/(1+mutual-this.TH);DB.audit_events.insert({type:'COLLUSION_WARNING',pair:sp+'<>'+cl,mutual,factor:+f.toFixed(3)});return{factor:f,mutual}}};
+
+const DATA_ADAPTER={profiles:['get','upsert','list'],pins:['list','insert','update'],verifications:['list','insert'],audit_events:['list','insert'],rpc:['assertCanClean'],outbox:['flushOutbox']};
+const LocalAdapter=(()=>{let db;const K='ecohunt_v01',save=()=>{try{localStorage.setItem(K,JSON.stringify(db))}catch(e){logErr('storage',e)}},q=(op,p)=>{db.outbox.push({op,p,ts:Date.now()});save()};
+ return{init(){try{db=JSON.parse(localStorage.getItem(K))}catch(e){logErr('storage',e);db=null}
+  if(!db||typeof db!=='object'||!db.profiles||!Array.isArray(db.pins)||!Array.isArray(db.verifications)||!Array.isArray(db.audit)||!Array.isArray(db.outbox)){
+   if(db)logErr('storage','Kayıt yapısı geçersiz; güvenli başlangıç verisi yüklendi.');
+   this.reset();
+  }},reset(){db=buildSeed();save()},get db(){return db},
+ profiles:{get:id=>db.profiles[id],upsert(p){db.profiles[p.id]={...db.profiles[p.id],...p};q('profiles.upsert',p.id);return db.profiles[p.id]},list:()=>Object.values(db.profiles)},
+ pins:{list:()=>db.pins,insert(p){db.pins.push(p);q('pins.insert',p.id)},update(id,patch){const t=db.pins.find(x=>x.id===id);if(t){Object.assign(t,patch);q('pins.update',id)}}},
+ verifications:{list:()=>db.verifications,insert(v){db.verifications.push(v);q('verifications.insert',v.id)}},
+ audit_events:{list:()=>db.audit,insert(e){db.audit.push({...e,ts:Date.now()});q('audit_events.insert',e.type)}},
+ rpc:{assertCanClean(p,uid,mode){if(!p)return{ok:false,msg:'Pin bulunamadı.'};if(p.spotterId===uid)return{ok:false,msg:'Kendi işaretlediğin atığı temizleyemezsin (Anti-Cheat / RLS Kuralı)'};if(p.status==='cleaned')return{ok:false,msg:'Pin zaten temizlenmiş.'};return{ok:true}}},
+ flushOutbox(){const n=db.outbox.length;db.outbox=[];save();return n}}})();
+const DB=LocalAdapter;
+function buildSeed(){const mk=(id,zone,x,y,sp,den,tp,note,h,bg,w,ex)=>{const cv=scene({bg,w,waste:true,den,tp,label:zone});return{id,zone,x,y,spotterId:sp,density:den,type:tp,note,ts:Date.now()-h*36e5,status:'open',bgSeed:bg,wSeed:w,beforePhoto:cv.toDataURL('image/jpeg',.7),beforeHash:hashOf(gray(cv)),alpha:null,src:'sim',...ex}};
+ const pf=(id,xp,st)=>({id,team:'EKIP-11B',xp,streak:st,lastDay:null});
+ return{profiles:{K_102:pf('K_102',42,3),K_107:pf('K_107',20,1),K_114:pf('K_114',12,0),K_119:pf('K_119',5,0)},verifications:[],audit:[],outbox:[],pins:[
+ mk('P_001','kat_1',80,60,'K_102','yigin','plastik','1. kat merdiven solu ilk sınıf arka köşe',30,11,21),
+ mk('P_002','kat_2',210,150,'K_107','obek','kagit','2. kat koridor sonu çöp kutusu yanı',12,32,43),
+ mk('P_003','zemin',150,100,'K_114','az','karisik','Zemin kat girişi',50,54,65,{status:'cleaned',cleanedBy:'K_102',cleanedAt:Date.now()-5*36e5}),
+ mk('P_004','arka_avlu',120,90,'K_119','yigin','metal','Kantin cephesi önü',8,76,87),
+ mk('P_005','pilot_street',0,0,'K_107','obek','plastik','Sokak hattı kuzey bölümü',20,98,109,{lat:41.0268,lng:28.9742}),
+ mk('P_006','pilot_street',0,0,'K_114','yigin','karisik','Sokak hattı güney bölümü',40,120,131,{lat:41.0259,lng:28.97415})]}}
+
+const locked=()=>GeoEngine.st.state!=='IN'||GeoEngine.st.out>0||GeoEngine.st.inCnt>0;
+const prof=()=>DB.profiles.get(S.user),pin=id=>DB.pins.list().find(p=>p.id===id);
+function ensureProfile(id,team,role){const old=DB.profiles.get(id);DB.profiles.upsert({id,team:team||old?.team||'',role:role||old?.role||'operator',xp:old?.xp||0,streak:old?.streak||0,lastDay:old?.lastDay||null})}
+function touch(uid){const u=DB.profiles.get(uid),d=today(),y=new Date(Date.now()-864e5).toLocaleDateString('sv-SE',{timeZone:'Europe/Istanbul'});if(u.lastDay===d)return;DB.profiles.upsert({id:uid,streak:u.lastDay===y?u.streak+1:1,lastDay:d})}
+
+function drawTop(){const u=prof(),p=C.privacyMode;$('#top').innerHTML=`<div class="row"><b>${esc(dn(u.id))}</b><span class="bd">${esc(u.team||'')}</span><span class="bd">${u.role==='spotter'?'Gözcü':'Saha Operatörü'}</span><span class="bd" style="color:var(--g)">${lg(u.xp)}</span><span class="bd">Seri: ${u.streak} gün</span><span class="bd">XP ${u.xp}</span><span class="bd" style="color:var(--a)">Outbox: ${DB.db.outbox.length}</span></div><div class="row"><button data-a="logout">Kullanıcı</button><button data-a="privacy">${p==='anonymous'?'Anonim':'Pilot'} ⇄</button><button data-a="reset">Sıfırla</button><span class="bd">${esc(C.labels[p].site)}</span><span class="bd">v0.1.6 · Hafta 1</span></div>`}
+function drawLogin(){$('#login').innerHTML=`<div class="card" style="margin:20px 0"><h3>Saha Erişim Paneli</h3><p style="color:var(--m)">${esc(C.labels[C.privacyMode].site)} · ${esc(C.labels[C.privacyMode].street)}</p><input id="ln" value="Katılımcı_01" style="width:100%;margin:4px 0"><input id="lt" value="EKIP-11B" style="width:100%;margin:4px 0"><select id="lr" style="width:100%;margin:4px 0"><option value="spotter">Gözcü — atık işaretler</option><option value="operator">Saha Operatörü — temizliği doğrular</option></select><button class="p" data-a="login" style="width:100%">Sahaya Gir</button><p style="color:var(--m)">Bu rol seçimi prototip içindir; gerçek yetkilendirme sunucu tarafında yapılmalıdır.</p><p style="color:var(--m)">Anonim modda takma adlar Katılımcı_NN biçiminde görüntülenir; pilot modda değiştirilebilir.</p></div>`;$('#login').classList.add('on')}
+
+const PLAN={bodrum:[['Depo','Kazan Dairesi','Arşiv'],['Atölye','Sığınak']],zemin:[['Müdür','Öğretmenler','Kayıt','Kantin'],['Spor Salonu','Fen Lab.','Kütüphane']],kat_1:[['11-A','11-B','11-C','10-A'],['Fizik','Kimya','Bilişim']],kat_2:[['12-A','12-B','9-A'],['Biyoloji','Resim','Müzik','Rehberlik']],kat_3:[['Konferans','Bilişim-2','Teknik'],['9-B','9-C','Depo','WC']]};
+const bin=(x,y)=>`<rect x="${x}" y="${y}" width="6" height="7" fill="none" stroke="#10B981"/>`;
+function planSvg(z){if(z==='arka_avlu')return '<rect x="8" y="8" width="284" height="184" fill="none" stroke="#6B7280" stroke-width="3"/><rect x="20" y="16" width="260" height="40" fill="#0f1620" stroke="#4B5563"/><text x="150" y="40" font-size="9" fill="#9CA3AF" text-anchor="middle">Kantin Cephesi</text><rect x="40" y="110" width="50" height="10" fill="none" stroke="#4B5563"/><rect x="200" y="130" width="50" height="10" fill="none" stroke="#4B5563"/><rect x="130" y="80" width="40" height="40" fill="none" stroke="#4B5563" stroke-dasharray="3"/>'+bin(250,168)+bin(30,168);
+ const[t,b]=PLAN[z];let s='<rect x="8" y="8" width="284" height="184" fill="none" stroke="#6B7280" stroke-width="2"/><rect x="34" y="78" width="232" height="44" fill="#ffffff08" stroke="#374151"/>';
+ const room=(arr,y,h)=>arr.forEach((n,i)=>{const w=232/arr.length,x=34+i*w;s+=`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="#0f1620" stroke="#4B5563"/><rect x="${x+w/2-6}" y="${y===18?y+h-2:y-1}" width="12" height="3" fill="#10B98177"/><text x="${x+w/2}" y="${y+h/2+3}" font-size="8" fill="#9CA3AF" text-anchor="middle">${n}</text>`});
+ room(t,18,60);room(b,122,60);[10,266].forEach(x=>{s+=`<rect x="${x}" y="78" width="24" height="44" fill="none" stroke="#6B7280"/>`;for(let i=1;i<6;i++)s+=`<line x1="${x}" x2="${x+24}" y1="${78+i*7.3}" y2="${78+i*7.3}" stroke="#4B5563"/>`});
+ [[60,100],[150,84],[240,100]].slice(0,z==='bodrum'?2:3).forEach(([x,y])=>s+=bin(x,y));return s}
+const pinSvg=p=>`<g data-a="pin" data-v="${p.id}" style="cursor:pointer">${p.status==='open'?`<circle class="pulse" cx="${p.x}" cy="${p.y}" r="6" fill="${pcol(p)}"/>`:''}<circle cx="${p.x}" cy="${p.y}" r="5" fill="${pcol(p)}" stroke="#fff" stroke-width="1"/></g>`;
+function hotspots(pins){const o=pins.filter(p=>p.status==='open'),seen={},out=[];o.forEach(p=>{if(seen[p.id])return;const comp=[],st=[p];seen[p.id]=1;while(st.length){const a=st.pop();comp.push(a);o.forEach(b=>{if(!seen[b.id]&&Math.hypot(a.x-b.x,a.y-b.y)<=45){seen[b.id]=1;st.push(b)}})}
+ if(comp.length>1){const cx=comp.reduce((s,q)=>s+q.x,0)/comp.length,cy=comp.reduce((s,q)=>s+q.y,0)/comp.length;out.push({cx,cy,r:Math.max(...comp.map(q=>Math.hypot(q.x-cx,q.y-cy)))+16})}});return out}
+function drawIn(){const z=S.zone,pins=DB.pins.list().filter(p=>p.zone===z),hint=S.view==='spot'?'Gözcü: kat planında bir noktaya dokunarak atık işaretleyin.':'Saha Operatörü: açık bir pine dokunun.';
+ return `<div class="row">${Object.keys(C.zones).map(k=>`<button data-a="zone" data-v="${k}" class="${k==z?'on':''}" style="padding:0 6px">${k==='arka_avlu'?'Arka Avlu':C.zones[k].name}</button>`).join('')}</div><div class="row"><span class="bd">${esc(zn(z))}</span><button data-a="qr" class="${S.qr[z]?'on':''}">${S.qr[z]?'QR Doğrulandı':'QR Tara (Kamera)'}</button><button data-a="qrdemo">Demo QR Onayı</button></div><div class="card" style="padding:4px"><svg id="plan" viewBox="0 0 300 200" style="width:100%;display:block">${(floorPlans[z]?`<image href="${floorPlans[z]}" x="0" y="0" width="300" height="200" preserveAspectRatio="none"/>`:planSvg(z))}${hotspots(pins).map(h=>`<circle cx="${h.cx}" cy="${h.cy}" r="${h.r}" fill="#F9731622" stroke="#F97316" stroke-width="1" pointer-events="none"/>`).join('')}${pins.map(pinSvg).join('')}</svg></div><div class="row" style="color:var(--m)">${hint}</div>`}
+
+let map,pinLayer,um,uc;
+function initMap(){if(map)return;if(typeof L==='undefined'){$('#omap').textContent='Harita kütüphanesi yüklenemedi (çevrimdışı).';return}
+ try{const pg=C.routes.pilot_street.polygon,ct=geoBase('IN');map=L.map('omap',{zoomControl:false}).setView(ct,17);
+ L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:19,attribution:'© OSM © CARTO'}).addTo(map);
+ drawPoly(true);
+ pinLayer=L.layerGroup().addTo(map);
+ uc=L.circle(ct,{radius:6,color:'#3B82F6',weight:1,fillOpacity:.12}).addTo(map);um=L.circleMarker(ct,{radius:5,color:'#fff',fillColor:'#3B82F6',fillOpacity:1}).addTo(map);
+ map.on('click',ev=>{if(S.view!=='spot')return;if(locked())return toast('Konum kilidi aktif: pinleme devre dışı.');if(!GeoEngine.pip([ev.latlng.lat,ev.latlng.lng],C.routes.pilot_street.polygon))return toast('Poligon dışına pin bırakılamaz.');openSpot({zone:'pilot_street',lat:ev.latlng.lat,lng:ev.latlng.lng})})}catch(e){logErr('map',e)}}
+let maskL,polyL;
+function drawPoly(fit){const pg=C.routes.pilot_street.polygon;if(maskL)map.removeLayer(maskL);if(polyL)map.removeLayer(polyL);maskL=L.polygon([[[-85,-180],[-85,180],[85,180],[85,-180]],pg],{stroke:false,fillColor:'#000',fillOpacity:.65,interactive:false}).addTo(map);polyL=L.polygon(pg,{color:'#10B981',weight:2,fillColor:'#10B981',fillOpacity:.25,interactive:false}).addTo(map);if(fit)map.fitBounds(polyL.getBounds(),{padding:[20,20]})}
+function parsePoly(txt){let j;try{j=JSON.parse(txt)}catch(e){throw new Error('JSON ayrıştırılamadı: '+e.message)}
+ const find=g=>{if(!g)return null;if(g.type==='Polygon')return g;if(g.type==='Feature')return find(g.geometry);if(g.type==='FeatureCollection'){for(const f of g.features||[]){const r=find(f);if(r)return r}}return null};
+ const g=find(j);if(!g||!Array.isArray(g.coordinates)||!Array.isArray(g.coordinates[0]))throw new Error('Geçerli bir Polygon geometrisi bulunamadı.');
+ const ring=g.coordinates[0].map(c=>[Number(c[1]),Number(c[0])]);if(ring.length>1&&ring[0][0]===ring[ring.length-1][0]&&ring[0][1]===ring[ring.length-1][1])ring.pop();
+ if(ring.length<3)throw new Error('En az üç köşe gerekli.');if(ring.some(p=>!isFinite(p[0])||!isFinite(p[1])||Math.abs(p[0])>90||Math.abs(p[1])>180))throw new Error('Geçersiz koordinat (enlem ±90, boylam ±180).');return ring}
+function loadPoly(){try{const r=JSON.parse(localStorage.getItem('ecohunt_poly'));if(Array.isArray(r)&&r.length>=3&&r.every(p=>isFinite(p[0])&&isFinite(p[1]))){C.routes.pilot_street.polygon=r;C.routes.pilot_street.isPlaceholder=false}}catch(e){logErr('storage',e)}}
+function mapPins(){if(!map)return;pinLayer.clearLayers();DB.pins.list().filter(p=>p.zone==='pilot_street').forEach(p=>L.circleMarker([p.lat,p.lng],{radius:9,color:'#fff',weight:1,fillColor:pcol(p),fillOpacity:.9,bubblingMouseEvents:false}).on('click',()=>openDrawer(p.id)).addTo(pinLayer))}
+function drawOut(){const st=GeoEngine.st,l=st.last,acc=l?l.acc:S.acc,q=acc<=8?'Yüksek':acc<=30?'Kentsel Sapma':'Geçersiz',col=acc<=8?'var(--g)':acc<=30?'var(--a)':'var(--r)';
+ const lbl=st.out>0?'ÇIKIŞ DOĞRULANIYOR ('+st.out+'/3)':st.inCnt>0?'GİRİŞ DOĞRULANIYOR ('+st.inCnt+'/2)':{IN:'ALAN İÇİ',BORDER:'SINIRDA / BELİRSİZ',OUT:'ALAN DIŞI',INVALID:'GEÇERSİZ GPS'}[st.state];
+ $('#gb').innerHTML=`<span style="color:${col}">±${acc} m ${q}</span>`;$('#gs').innerHTML=lbl;
+ $('#lk').innerHTML=locked()?'<div class="card" style="border-color:var(--r);color:var(--r)">KONUM KİLİDİ: '+lbl+' — pinleme ve toplama devre dışı</div>':'';
+ $('#rts').innerHTML=(C.routes.pilot_street.isPlaceholder?'<span class="bd" style="color:var(--a)">TEMSİLİ ALAN — gerçek okul sınırı değildir</span>':'<span class="bd" style="color:var(--g)">ÖZEL POLİGON (GeoJSON)</span>')+Object.values(C.routes).filter(r=>!r.active).map(r=>`<span class="bd" style="opacity:.5">${r.name} · Yakında / Faz 2</span>`).join('');
+ if(map&&l){const c=l.sm||um.getLatLng();um.setLatLng(c);uc.setLatLng(c);uc.setRadius(acc)}mapPins()}
+function geoBase(t){const pg=C.routes.pilot_street.polygon,lat=pg.reduce((s,p)=>s+p[0],0)/pg.length,cl=pg.reduce((s,p)=>s+p[1],0)/pg.length;
+ let inside=[lat,cl];if(!GeoEngine.pip(inside,pg)){const m0=pg[0],m1=pg[Math.floor(pg.length/2)];inside=[(m0[0]+m1[0])/2,(m0[1]+m1[1])/2]}
+ if(t==='IN')return inside;
+ let idx=0;pg.forEach((p,i)=>{if(p[1]<pg[idx][1])idx=i});const mn=pg[idx][1],mlat=pg[idx][0],k=Math.cos(mlat*Math.PI/180)*111320;
+ return[mlat,mn-(t==='BORDER'?6:25)/k]}
+function sendGeo(t,resetBuf){GeoEngine.feed(geoBase(t),S.acc,t,resetBuf);updGeo()}
+let gpsWatchId=null,gpsHasFix=false;
+function stopRealGPS(){if(gpsWatchId!==null&&navigator.geolocation)navigator.geolocation.clearWatch(gpsWatchId);gpsWatchId=null;gpsHasFix=false;const b=$('[data-a=realgps]');if(b)b.textContent='Gerçek GPS Takibini Başlat';const msg=$('#gpsmsg');if(msg)msg.textContent='Gerçek GPS takibi durduruldu.'}
+function readRealGPS(){
+ const msg=$('#gpsmsg');
+ if(gpsWatchId!==null){stopRealGPS();toast('Gerçek GPS takibi durduruldu.');return}
+ if(C.routes.pilot_street.isPlaceholder){msg.textContent='Gerçek GPS kontrolü için önce LAB & VERİ bölümünden okulun gerçek GeoJSON sınırını yükleyin.';toast('Temsili poligonla gerçek GPS doğrulaması yapılamaz.');return}
+ if(!window.isSecureContext||!navigator.geolocation){msg.textContent='Bu tarayıcıda GPS kullanılamıyor. HTTPS veya localhost gereklidir.';toast('GPS API kullanılamıyor.');return}
+ msg.textContent='Konum izni bekleniyor…';gpsHasFix=false;
+ const success=pos=>{
+  const point=[pos.coords.latitude,pos.coords.longitude],acc=pos.coords.accuracy;
+  const inside=GeoEngine.pip(point,C.routes.pilot_street.polygon);
+  S.gm=inside?'IN':'OUT';S.acc=Math.max(4,Math.min(40,Math.round(acc)));
+  const slider=$('#acc');if(slider){slider.value=S.acc;$('#av').textContent=S.acc}
+  GeoEngine.feed(point,acc,inside?'IN':'OUT',!gpsHasFix);gpsHasFix=true;updGeo();
+  msg.textContent=`Canlı GPS · doğruluk ±${Math.round(acc)} m · ${inside?'poligon içinde':'poligon dışında'}. Konum yalnızca bu cihazda işlendi; sunucuya gönderilmedi.`;
+  const b=$('[data-a=realgps]');if(b)b.textContent='Gerçek GPS Takibini Durdur';
+  if(map){um.setLatLng(point);uc.setLatLng(point);uc.setRadius(acc);map.setView(point,18)}
+ };
+ const failure=err=>{const why={1:'Konum izni verilmedi.',2:'Konum bilgisi alınamadı.',3:'Konum isteği zaman aşımına uğradı.'}[err.code]||'Bilinmeyen konum hatası.';stopRealGPS();msg.textContent=why;toast(why)};
+ gpsWatchId=navigator.geolocation.watchPosition(success,failure,{enableHighAccuracy:true,timeout:15000,maximumAge:1000});
+}
+function updGeo(){const s=GeoEngine.st;document.querySelectorAll('#test [data-a=gm]').forEach(b=>b.classList.toggle('on',b.dataset.v===S.gm));
+ const extra=s.out>0?` · Çıkış onayı ${s.out}/3 (kilitli)`:s.inCnt>0?` · Giriş onayı ${s.inCnt}/2 (kilitli)`:'';
+ $('#gc').textContent=`Durum: ${s.state}${extra} · d_edge: ${s.last&&s.last.d!=null?s.last.d.toFixed(1):'–'} m${s.last&&s.last.invalid?' · >30 m geçersiz':''} · Ham RC yanlış kilit: ${s.rw} · Histerezisli yanlış kilit: ${s.hw}`;
+ if(S.tab==='out'&&S.view!=='lab')drawOut()}
+
+function drawSide(){const a=S.tab==='in'?DB.pins.list().filter(p=>p.zone===S.zone):DB.pins.list().filter(p=>p.zone==='pilot_street'),cl=a.filter(p=>p.status==='cleaned'),op=a.filter(p=>p.status!=='cleaned'),pct=a.length?Math.round(100*cl.length/a.length):0,cnt={};
+ cl.forEach(p=>cnt[p.cleanedBy]=(cnt[p.cleanedBy]||0)+1);const mk=Object.entries(cnt).sort((x,y)=>y[1]-x[1])[0],pr=op.map(p=>({p,s:{az:1,obek:2,yigin:4}[p.density]*Math.max(1,(Date.now()-p.ts)/36e5)})).sort((x,y)=>y.s-x.s).slice(0,3);
+ return `<div class="card"><b>Bölge Sağlık Barı</b> %${pct} · Açık pin: ${op.length}<div style="height:8px;background:var(--b);border-radius:4px;margin:4px 0"><div style="width:${pct}%;height:8px;background:var(--g);border-radius:4px"></div></div>Bölge Muhtarı: ${mk?'<span style="color:#FBBF24">♛ '+esc(dn(mk[0]))+'</span> ('+mk[1]+')':'—'}</div><div class="card"><b>Öncelik Sırası (Yoğunluk × Bekleme)</b>${pr.map(({p,s})=>`<div class="row" data-a="pin" data-v="${p.id}"><span class="bd">${s.toFixed(1)}</span>${DEN[p.density]} · ${TYP[p.type]} · ${esc(p.note)||p.id}</div>`).join('')||'<div>Açık pin yok.</div>'}</div>`}
+function render(){if(!S.user){drawLogin();return}drawTop();const v=S.view;$('#maps').style.display=v==='lab'?'none':'block';$('#lab').style.display=v==='lab'?'block':'none';
+ document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));updGeo();if(v==='lab'){drawLab();return}
+ $('#tabs').innerHTML=`<button data-a="tab" data-v="in" class="${S.tab==='in'?'on':''}">OKUL İÇİ (5 KAT)</button><button data-a="tab" data-v="out" class="${S.tab==='out'?'on':''}">DIŞ MEKÂN HARİTASI</button>`;
+ $('#inwrap').style.display=S.tab==='in'?'block':'none';$('#outwrap').style.display=S.tab==='out'?'block':'none';
+ if(S.tab==='in'){$('#inwrap').innerHTML=drawIn();const sv=$('#plan');sv.onclick=ev=>{if(ev.target.closest('[data-a]')||S.view!=='spot')return;const r=sv.getBoundingClientRect();openSpot({zone:S.zone,x:Math.round((ev.clientX-r.left)/r.width*300),y:Math.round((ev.clientY-r.top)/r.height*200)})}}
+ else{initMap();if(map&&S.pd){S.pd=false;drawPoly(false);map.invalidateSize();map.fitBounds(polyL.getBounds(),{padding:[20,20]})}drawOut();if(map)setTimeout(()=>map.invalidateSize(),60)}$('#side').innerHTML=drawSide()}
+
+const Cam={stream:null,video:null,token:0};
+const segSel=(a,v)=>document.querySelectorAll('[data-a='+a+']').forEach(b=>b.classList.toggle('on',b.dataset.v===v));
+function camStop(){Cam.token++;if(Cam.stream){try{Cam.stream.getTracks().forEach(t=>t.stop())}catch(e){logErr('camera',e)}}if(Cam.video){try{const vo=Cam.video.srcObject;if(vo&&vo!==Cam.stream&&vo.getTracks)vo.getTracks().forEach(t=>t.stop());Cam.video.pause();Cam.video.srcObject=null}catch(e){logErr('camera',e)}}Cam.stream=null;Cam.video=null}
+async function camStart(box,tok){camStop();const myCam=++Cam.token;try{if(!window.isSecureContext||!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('Güvenli bağlam veya kamera API yok');
+ const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
+ if(!$('#md').classList.contains('on')||tok!==S.vToken||myCam!==Cam.token){stream.getTracks().forEach(t=>t.stop());return false}
+ Cam.stream=stream;const v=document.createElement('video');v.autoplay=true;v.muted=true;v.playsInline=true;v.setAttribute('playsinline','');v.srcObject=Cam.stream;box.replaceChildren(v);await v.play();
+ if(!$('#md').classList.contains('on')||tok!==S.vToken||myCam!==Cam.token){camStop();return false}
+ Cam.video=v;return true}catch(e){logErr('camera',e);camStop();return false}}
+function camGrab(){const v=Cam.video,k=Math.min(1,1024/Math.max(v.videoWidth,v.videoHeight)),c=mkc(Math.round(v.videoWidth*k),Math.round(v.videoHeight*k));c.getContext('2d').drawImage(v,0,0,c.width,c.height);return c}
+function pack(c){let w=c.width,h=c.height,k=Math.min(1,1024/Math.max(w,h));w=Math.max(1,Math.round(w*k));h=Math.max(1,Math.round(h*k));let u='',bytes=0,q=0.7;
+ for(let step=0;step<8;step++){const o=mkc(w,h);o.getContext('2d').drawImage(c,0,0,w,h);q=0.7;
+  while(q>=0.29){u=o.toDataURL('image/jpeg',+q.toFixed(2));bytes=Math.ceil((u.length-u.indexOf(',')-1)*0.75);if(bytes<=307200)return{dataUrl:u,bytes,width:w,height:h,quality:+q.toFixed(2)};q-=0.1}
+  if(Math.max(w,h)<=240)break;w=Math.max(1,Math.round(w*0.8));h=Math.max(1,Math.round(h*0.8))}
+ return{dataUrl:u,bytes,width:w,height:h,quality:+Math.max(0.3,q).toFixed(2)}}
+function maskAt(c,x,y,r,mode){const g=c.getContext('2d'),x0=Math.max(0,Math.floor(x-r)),y0=Math.max(0,Math.floor(y-r)),w=Math.min(c.width-x0,Math.ceil(2*r)),h=Math.min(c.height-y0,Math.ceil(2*r));if(w<2||h<2)return;
+ const f=mode==='blur'?10:8,t=mkc(Math.max(1,Math.round(w/f)),Math.max(1,Math.round(h/f))),tg=t.getContext('2d');tg.imageSmoothingEnabled=true;tg.drawImage(c,x0,y0,w,h,0,0,t.width,t.height);
+ g.save();g.beginPath();g.arc(x,y,r,0,6.2832);g.clip();g.imageSmoothingEnabled=mode==='blur';g.drawImage(t,0,0,t.width,t.height,x0,y0,w,h);g.restore()}
+function simSpot(){const s=S.sp;if(!s)return;s.frame=scene({bg:s.bg,w:s.w,waste:true,den:s.den,tp:s.tp,label:s.ctx.zone});$('#fh').replaceChildren(s.frame)}
+async function spotCam(forceSim){camStop();const s=S.sp;if(!s)return;S.v=null;s.src=null;s.work=null;const tok=++S.vToken;s.token=tok;
+ modal(`<h3>Kamera Vizörü</h3><div class="row" style="padding:0;justify-content:space-between"><span class="bd" id="cm">Kamera aranıyor...</span><button data-a="camtoggle" style="min-height:34px;padding:0 8px">Kamera / Simülatör</button></div><div id="fh"></div><button data-a="newf" id="nf" style="width:100%;margin:4px 0;display:none">Yeni Sentetik Kare</button><div>Yoğunluk <span style="color:var(--m)">(Az: 1-3 parça · Öbek: 4-15 · Yığın: kritik)</span></div>${seg('sd',DEN,s.den)}<div>Tür</div>${seg('st',TYP,s.tp)}<input id="note" maxlength="90" placeholder="Mikro-not (tek satır)" value="${esc(s.note)}" style="width:100%;margin:6px 0"><button class="p" data-a="snap" style="width:100%">Fotoğraf Çek</button><button data-a="close" style="width:100%;margin-top:4px">İptal</button>`);
+ const ok=forceSim?false:await camStart($('#fh'),tok);if(!S.sp||tok!==S.vToken||!$('#md').classList.contains('on'))return;
+ s.src=ok?'real':'sim';$('#cm').textContent=ok?'GERÇEK KAMERA':(forceSim?'SİMÜLATÖR (manuel geçiş)':'SİMÜLATÖR (kamera kullanılamıyor)');$('#cm').style.color=ok?'var(--g)':'var(--a)';
+ if(!ok){$('#nf').style.display='block';simSpot()}}
+function maskUI(){const s=S.sp;if(!s||!s.shot)return;s.work=mkc(s.shot.width,s.shot.height);s.work.getContext('2d').drawImage(s.shot,0,0);s.fx='blur';s.br=14;
+ modal(`<h3>KVKK Maskeleme (Manuel)</h3><div style="color:var(--m)">Yüz veya plaka içeren bölgelere parmağınızla ya da fareyle sürükleyerek uygulayın. Otomatik tespit yoktur; maskeleme yalnızca seçtiğiniz piksellere uygulanır.</div><div id="fh"></div><div class="seg" style="margin:6px 0"><button data-a="fx" data-v="blur" class="on">Blur</button><button data-a="fx" data-v="pix">Pixelate</button></div><label>Fırça boyutu <input type="range" id="br" min="4" max="40" value="14" style="width:100%"></label><div class="g2"><button data-a="mundo">Maskeyi Sıfırla</button><button data-a="retake">İptal / Yeniden Çek</button></div><button class="p" data-a="savespot" style="width:100%">Maskeyi Onayla ve Pini Kaydet</button>`);
+ const cv=s.work;cv.style.touchAction='none';$('#fh').replaceChildren(cv);let on=false;const ap=e=>{const r=cv.getBoundingClientRect();maskAt(cv,(e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height,s.br*cv.width/320,s.fx)};
+ cv.onpointerdown=e=>{on=true;cv.setPointerCapture(e.pointerId);ap(e)};cv.onpointermove=e=>{if(on)ap(e)};cv.onpointerup=cv.onpointercancel=()=>{on=false}}
+let qrStream=null,qrVideo=null,qrScanTimer=null,qrZone=null;
+function stopQr(){if(qrScanTimer)clearTimeout(qrScanTimer);qrScanTimer=null;if(qrStream){qrStream.getTracks().forEach(t=>t.stop());qrStream=null}if(qrVideo){try{qrVideo.pause();qrVideo.srcObject=null}catch(e){}qrVideo=null}}
+function acceptQr(raw,zone){const val=String(raw||'').trim();if(val!==C.zones[zone].qrToken){toast('QR kodu bu katla eşleşmiyor.');return false}S.qr[zone]=true;DB.audit_events.insert({type:'QR_CAMERA_OK',zone,user:S.user});stopQr();closeModal();toast(C.zones[zone].name+' QR doğrulandı.');render();return true}
+async function openQrScanner(){const z=S.zone;qrZone=z;modal(`<h3>${esc(C.zones[z].name)} · QR Doğrulama</h3><div id="qrstatus" class="bd">Kamera hazırlanıyor…</div><video id="qrvideo" autoplay muted playsinline style="width:100%;border-radius:8px;margin:8px 0;background:#000"></video><p style="color:var(--m)">Kamerayı kat QR koduna yöneltin. Tarayıcı QR algılamayı desteklemiyorsa kodu elle girebilirsiniz.</p><input id="qrmanual" autocomplete="off" placeholder="QR kod metni" style="width:100%;margin:4px 0"><button data-a="qrmanual" class="p" style="width:100%">Kodu Kontrol Et</button><button data-a="close" style="width:100%;margin-top:4px">İptal</button>`);
+ const status=$('#qrstatus'),video=$('#qrvideo');if(!window.isSecureContext||!navigator.mediaDevices?.getUserMedia){status.textContent='Kamera için HTTPS veya localhost gerekir. Elle kod girişi kullanılabilir.';return}
+ if(!('BarcodeDetector'in window)){status.textContent='Bu tarayıcıda yerleşik QR algılama yok. Elle kod girişi kullanılabilir.';return}
+ try{const detector=new BarcodeDetector({formats:['qr_code']});qrStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});qrVideo=video;video.srcObject=qrStream;await video.play();status.textContent='QR taranıyor…';const scan=async()=>{if(!qrVideo||!$('#md').classList.contains('on'))return;try{const codes=await detector.detect(video);if(codes.length){acceptQr(codes[0].rawValue,z);return}}catch(e){logErr('qr-scan',e)}qrScanTimer=setTimeout(scan,250)};scan();
+ }catch(e){logErr('qr-camera',e);status.textContent='Kamera açılamadı. İzin verin veya kodu elle girin.';stopQr()}}
+function openSpot(ctx){if(prof()?.role!=='spotter')return toast('Bu işlem Gözcü rolüne açıktır.');if(ctx.zone!=='pilot_street'){if(!S.qr[ctx.zone])return toast('Önce kat QR doğrulaması gerekli.')}else if(locked())return toast('Konum doğrulanmadı ('+GeoEngine.st.state+'): pinleme kilitli.');
+ closeModal();S.sp={ctx,bg:Math.floor(Math.random()*9e4)+1,w:Math.floor(Math.random()*9e4)+1,den:'obek',tp:'plastik',note:''};spotCam(false)}
+function saveSpot(){const s=S.sp;if(!s||!s.work)return toast('Önce fotoğraf çekin.');const packed=pack(s.work);if(!packed||!packed.dataUrl||packed.bytes>307200)return toast('Fotoğraf sıkıştırma 300 KB sınırını aştı.');
+ const c=s.ctx,id='P'+Date.now().toString(36);DB.pins.insert({id,zone:c.zone,x:c.x,y:c.y,lat:c.lat,lng:c.lng,spotterId:S.user,density:s.den,type:s.tp,note:s.note,ts:Date.now(),status:'open',bgSeed:s.bg,wSeed:s.w,beforePhoto:packed.dataUrl,photoBytes:packed.bytes,beforeHash:hashOf(gray(s.work)),alpha:ori,src:s.src});
+ DB.audit_events.insert({type:'PIN_CREATED',pin:id,user:S.user,photoBytes:packed.bytes});closeModal();toast('Pin kaydedildi ('+Math.round(packed.bytes/1024)+' KB).');render()}
+
+function openDrawer(id){closeModal();const p=pin(id);if(!p)return;const own=p.spotterId===S.user,u=prof(),left=3-(u.tekilDay===today()?u.tekilN:0);
+ modal(`<h3>${esc(zn(p.zone))} · ${p.id}</h3><div>Gözcü: <b>${esc(dn(p.spotterId))}</b> · ${DEN[p.density]} · ${TYP[p.type]} · Durum: ${p.status==='cleaned'?'Temizlendi ('+esc(dn(p.cleanedBy))+')':p.status==='review'?'İnceleme Kuyruğu':'Açık'}</div><div>Bekleme: ${Math.round((Date.now()-p.ts)/36e5)} sa</div><div>Not: ${esc(p.note)||'—'}</div><img src="${p.beforePhoto}" style="width:100%;margin:6px 0;border-radius:8px">`+(p.status==='cleaned'?'':`<button class="p" style="width:100%;margin:3px 0" data-a="clean" data-v="${p.id}|eslesik" ${own||u.role!=='operator'?'disabled':''}>Temizliği Doğrula (Eşli · tam XP)</button>${own?'<div style="color:var(--r)">Kendi işaretlediğin atığı temizleyemezsin (Anti-Cheat / RLS Kuralı)</div>':''}<button style="width:100%;margin:3px 0" data-a="clean" data-v="${p.id}|tekil" ${left<=0||own||u.role!=='operator'?'disabled':''}>Anında Tekil Toplama (düşük XP · kalan ${left}/3)</button>`)+'<button data-a="close" style="width:100%">Kapat</button>')}
+function gate(p){if(p.zone==='pilot_street'){if(locked()){toast('Konum doğrulanmadı ('+GeoEngine.st.state+'): işlem kilitli.');return false}return true}if(!S.qr[p.zone]){toast('Önce '+C.zones[p.zone].name+' için kat QR doğrulamasını yapın.');return false}return true}
+async function startClean(id,mode,forceSim=false,fromToggle=false){if(prof()?.role!=='operator')return toast('Temizlik doğrulaması yalnızca Saha Operatörü rolüne açıktır.');const p=pin(id),a=DB.rpc.assertCanClean(p,S.user,mode);if(!a.ok)return toast(a.msg);if(!gate(p))return;
+ if(S.v&&S.v.running)return toast('Aktif doğrulama tamamlanmadan yeni işlem başlatılamaz.');
+ if(!fromToggle&&S.busy[p.id])return toast('Bu pin için doğrulama sürüyor.');
+ camStop();S.sp=null;const tok=++S.vToken;S.busy[p.id]=tok;
+ const session={pin:p,mode,frame:null,live:false,running:false,token:tok,userId:S.user};
+ S.v=session;
+ try{
+  modal(`<h3>Kamera Vizörü · ${mode==='eslesik'?'Eşli Doğrulama':'Anında Tekil Toplama'}</h3><div class="row" style="padding:0;justify-content:space-between"><span class="bd" id="cm">Kamera aranıyor...</span><button data-a="camtoggle" style="min-height:34px;padding:0 8px">Kamera / Simülatör</button></div><div style="position:relative"><div id="fh"></div><img id="gh" src="${p.beforePhoto}" style="position:absolute;inset:0;width:100%;height:100%;opacity:.3;pointer-events:none;border-radius:8px;object-fit:cover"></div>
+  <label>Hayalet Katman %<input type="range" id="go" min="0" max="60" value="30" style="width:100%"></label><div class="g2" id="tfs">${[['real','Gerçek Temizlik (Hafif Açı/Işık Farkı)'],['copy','Hile: Kopya Kare'],['wall','Hile: Farklı Duvar/Koridor'],['inplace','Hile: Çöp Yerinde']].map(([k,t])=>`<button data-a="tf" data-v="${k}">${t}</button>`).join('')}</div>
+  <label>ΔAçı (simüle) <b id="dav">4°</b><input type="range" id="da" min="-40" max="40" value="4" style="width:100%"></label><label>Test senaryosu etiketi (kullanıcı seçimi) <select id="gt"><option value="gercek">Gerçek / başarılı senaryo</option><option value="hile">Hile / başarısız senaryo</option></select></label><div style="color:var(--a);font-size:11px">Bu seçim bağımsız yer gerçeği değildir. Görüntü analizi sezgiseldir; gerçek temizlik kanıtı olarak tek başına kullanılamaz.</div>
+  <button class="p" data-a="run" style="width:100%;margin:6px 0">Onay Karesini Çek ve Doğrula</button><div id="res"></div><button data-a="close" style="width:100%">Kapat</button>`);
+  const ok=forceSim?false:await camStart($('#fh'),tok);
+  if(S.v!==session||tok!==S.vToken||S.user!==session.userId||!$('#md').classList.contains('on')){if(S.busy[p.id]===tok)delete S.busy[p.id];return}
+  $('#cm').textContent=ok?'GERÇEK KAMERA':(forceSim?'SİMÜLATÖR (manuel geçiş)':'SİMÜLATÖR (kamera kullanılamıyor)');$('#cm').style.color=ok?'var(--g)':'var(--a)';
+  if(ok){session.live=true;$('#tfs').style.display='none'}else{session.live=false;$('#tfs').style.display='grid';await setFrame('real')}
+ }catch(e){logErr('startClean',e);if(S.busy[p.id]===tok)delete S.busy[p.id];if(S.v===session)S.v=null;toast('Doğrulama vizörü başlatılamadı.')}}
+async function setFrame(k){const V=S.v;if(!V||V.live)return;const tok=V.token,p=V.pin,b={bg:p.bgSeed||17,w:p.wSeed||29,den:p.density,tp:p.type,label:p.zone};let c;
+ if(k==='copy'){const im=await loadImg(p.beforePhoto);c=mkc(240,180);c.getContext('2d').drawImage(im,0,0,240,180)}
+ else if(k==='wall'){c=scene({...b,bg:(p.bgSeed||17)+777,waste:false})}
+ else if(k==='inplace'){if(p.src==='real'){const im=await loadImg(p.beforePhoto);c=mkc(240,180);const g=c.getContext('2d');g.fillStyle='#111';g.fillRect(0,0,240,180);g.globalAlpha=.96;g.drawImage(im,2,0,240,180)}else c=scene({...b,waste:true,shift:2,light:.96})}
+ else{c=scene({...b,waste:false,shift:3,light:.92})}
+ if(S.v!==V||tok!==S.vToken||V.live||!$('#md').classList.contains('on'))return;
+ V.frame=c;$('#fh').replaceChildren(c);$('#gt').value=k==='real'?'gercek':'hile'}
+async function runVerify(){const V=S.v;if(!V||V.running)return;const tok=V.token,uid=S.user,p=pin(V.pin.id);
+ if(!p||tok!==S.vToken||V.userId!==uid)return toast('Oturum veya hedef pin değişti; işlem iptal edildi.');
+ const ck=DB.rpc.assertCanClean(p,uid,V.mode);if(!ck.ok)return toast(ck.msg);
+ if(!gate(p))return;
+ V.running=true;S.busy[p.id]=tok;
+ try{if(V.live){if(!Cam.video||!Cam.video.videoWidth)throw new Error('Kamera görüntüsü hazır değil.');V.frame=camGrab()}
+  if(!V.frame)throw new Error('Doğrulama karesi alınamadı.');
+  const sd=(ori!=null&&p.alpha!=null)?((ori-p.alpha+540)%360)-180:null,dA=sd!=null?Math.round(sd):+$('#da').value;
+  const r=await verify(p,V.frame,dA);
+  const fresh=pin(p.id);
+  if(S.v!==V||tok!==S.vToken||S.user!==uid||!$('#md').classList.contains('on'))return;
+  const recheck=DB.rpc.assertCanClean(fresh,uid,V.mode);if(!recheck.ok)return toast(recheck.msg);
+  const rec={id:'V'+Date.now(),pinId:fresh.id,spotterId:fresh.spotterId,cleanerId:uid,mode:V.mode,...r,gt:$('#gt').value,gtSource:'user_selected_demo_label',ts:Date.now()};let xp=0,col='#EF4444';
+  if(r.decision==='ONAYLANDI'){col='#10B981';const cg=CollusionGuard.apply(fresh.spotterId,uid,V.mode);xp=+((V.mode==='eslesik'?10:3)*cg.factor).toFixed(1);DB.pins.update(fresh.id,{status:'cleaned',cleanedBy:uid,cleanedAt:Date.now()});
+   const pr=prof(),pa={id:uid,xp:+(pr.xp+xp).toFixed(1)};if(V.mode==='tekil'){pa.tekilDay=today();pa.tekilN=(pr.tekilDay===today()?pr.tekilN:0)+1}DB.profiles.upsert(pa);touch(uid)}
+  else if(r.decision==='İNCELEME KUYRUĞU'){col='#F59E0B';DB.pins.update(fresh.id,{status:'review'})}
+  rec.xp=xp;DB.verifications.insert(rec);DB.audit_events.insert({type:'VERIFICATION',pin:fresh.id,decision:r.decision,user:uid});
+  $('#res').innerHTML=`<div class="card" style="border-color:${col};margin:6px 0"><b style="color:${col}">${r.decision}</b><br>${esc(r.why)}<br>pHash (Hamming): ${r.hd} · SSIM (Arka Plan): ${r.ssimBg} · Merkez Değişim: ${r.centerChange} (Eşik: ${r.minCc}) · ΔAçı: ${r.dAngle}° · Gecikme: ${r.ms} ms<br>XP: +${xp}</div>`;
+  render();
+ }catch(e){logErr('verify',e);toast(e.message||'Doğrulama sırasında hata oluştu.')}
+ finally{V.running=false;if(S.busy[p.id]===tok)delete S.busy[p.id]}}
+function closeModal(){S.vToken++;camStop();stopQr();$('#md').classList.remove('on');$('#mc').innerHTML='';if(S.v){S.v.running=false;if(S.v.pin)delete S.busy[S.v.pin.id]}S.v=null;S.sp=null;S.busy={}}
+
+function metrics(){const all=DB.verifications.list(),rev=all.filter(x=>x.decision==='İNCELEME KUYRUĞU'),bin=all.filter(x=>x.decision==='ONAYLANDI'||x.decision==='REDDEDİLDİ');
+ let tp=0,fp=0,tn=0,fn=0;bin.forEach(x=>{const ch=x.gt==='hile',rj=x.decision==='REDDEDİLDİ';if(ch&&rj)tp++;else if(ch)fn++;else if(rj)fp++;else tn++});
+ const d=(a,b)=>b?(a/b).toFixed(3):'–';
+ return{total:all.length,decided:bin.length,reviewCount:rev.length,reviewRate:d(rev.length,all.length),tp,fp,tn,fn,acc:d(tp+tn,bin.length),pre:d(tp,tp+fp),rec:d(tp,tp+fn),f1:d(2*tp,2*tp+fp+fn),far:d(fn,fn+tp),frr:d(fp,fp+tn),note:'İnceleme kuyruğu kararları ikili sınıflandırma (TP/FP/TN/FN) metriklerinden hariç tutulur.'}}
+function runWeek1Checks(){const out=[],add=(name,ok,detail='')=>out.push({name,ok:!!ok,detail});
+ try{const p=parsePoly(JSON.stringify({type:'Polygon',coordinates:[[[0,0],[1,0],[1,1],[0,1],[0,0]]]}));add('GeoJSON Polygon ayrıştırma',p.length===4)}catch(e){add('GeoJSON Polygon ayrıştırma',false,e.message)}
+ const pg=C.routes.pilot_street.polygon,center=[pg.reduce((a,p)=>a+p[0],0)/pg.length,pg.reduce((a,p)=>a+p[1],0)/pg.length];add('Geofence point-in-polygon',GeoEngine.pip(center,pg));add('Geofence kenar mesafesi',Number.isFinite(GeoEngine.dEdge(center,pg))&&GeoEngine.dEdge(center,pg)>=0);
+ add('pHash Hamming hesabı',ham('0000000000000000','ffffffffffffffff')===64);add('Beş kat + avlu şeması',Object.keys(C.zones).length===6&&['bodrum','zemin','kat_1','kat_2','kat_3'].every(k=>!!PLAN[k])&&typeof planSvg('arka_avlu')==='string');
+ add('Anti-cheat: kendi pinini reddetme',!DB.rpc.assertCanClean({spotterId:'test-user',status:'open'},'test-user','eslesik').ok);add('Anti-cheat: temiz pini reddetme',!DB.rpc.assertCanClean({spotterId:'other',status:'cleaned'},'test-user','eslesik').ok);
+ add('Yerel depolama',(()=>{try{const k='ecohunt_test';localStorage.setItem(k,'1');localStorage.removeItem(k);return true}catch(e){return false}})());
+ add('Kamera API desteği',!!navigator.mediaDevices?.getUserMedia, navigator.mediaDevices?.getUserMedia?'':'HTTPS/localhost ve izin gerekir');add('QR algılama desteği',('BarcodeDetector'in window),'Desteklenmiyorsa elle QR kodu girişi kullanılabilir');add('GPS API desteği',!!navigator.geolocation,'Gerçek okul poligonu ve konum izni ayrıca gerekir');add('Leaflet harita kütüphanesi',typeof L!=='undefined','İnternet bağlantısı gerekir');add('Service Worker desteği','serviceWorker'in navigator,'Kurulum HTTPS veya localhost üzerinde yapılmalıdır');add('Gerçek okul GeoJSON sınırı',!C.routes.pilot_street.isPlaceholder,'Saha ekibinden doğrulanmış poligon bekleniyor');
+ const passed=out.filter(x=>x.ok).length;const host=$('#diag');if(host)host.innerHTML=`<b>${passed}/${out.length} kontrol geçti</b><table style="margin-top:6px">${out.map(x=>`<tr><td style="color:${x.ok?'var(--g)':'var(--a)'}">${x.ok?'✓':'!'} ${esc(x.name)}</td><td>${x.ok?'GEÇTİ':'BEKLEMEDE'}</td></tr>${x.detail?`<tr><td colspan="2" style="color:var(--m)">${esc(x.detail)}</td></tr>`:''}`).join('')}</table><p style="color:var(--m);font-size:11px">Cihaz API kontrolleri mevcut tarayıcı ortamına bağlıdır. Gerçek kamera/GPS izni ve saha testi ayrıca yapılmalıdır.</p>`;return{passed,total:out.length,checks:out}}
+function drawLab(){const m=metrics(),pr=CollusionGuard.pairs(),P=DB.pins.list(),V=DB.verifications.list().slice(-8).reverse(),A=DB.audit_events.list().slice(-8).reverse();
+ const grp=g=>{const zs=Object.keys(C.zones).filter(k=>C.zones[k].group===g),a=P.filter(p=>zs.includes(p.zone)),c=a.filter(p=>p.status==='cleaned').length;return `<tr><td>${g.toUpperCase()}</td><td>${zs.map(k=>C.zones[k].name).join(', ')}</td><td>${a.length}</td><td>${a.length?Math.round(100*c/a.length):0}%</td></tr>`};
+ $('#lab').innerHTML=`<div class="card"><h3>Deney / Kontrol Kat Özeti</h3><table><tr><th>Grup<th>Katlar<th>Pin<th>Temiz</tr>${grp('deney')}${grp('kontrol')}</table></div>
+ <div class="card"><h3>Otomatik Doğrulama Kıyaslaması</h3><table><tr><th><th>Tahmin: Red<th>Tahmin: Kabul</tr><tr><td>Hile</td><td>TP ${m.tp}</td><td>FN ${m.fn}</td></tr><tr><td>Gerçek</td><td>FP ${m.fp}</td><td>TN ${m.tn}</td></tr></table>
+ <div style="margin-top:4px">Karar Verilen: ${m.decided} · İnceleme Kuyruğu: ${m.reviewCount} (Oran: ${m.reviewRate})</div>
+ <div>Accuracy ${m.acc} · Precision ${m.pre} · Recall ${m.rec} · F1 ${m.f1} · FAR ${m.far} · FRR ${m.frr}</div>
+ <div style="color:var(--m);font-size:11px;margin-top:2px">${esc(m.note)}</div><table style="margin-top:6px"><tr><th>Pin<th>Karar<th>pHash<th>SSIM<th>MD<th>Eşik<th>ΔA<th>ms<th>GT</tr>${V.map(x=>`<tr><td>${x.pinId}<td>${x.decision}<td>${x.hd}<td>${x.ssimBg}<td>${x.centerChange}<td>${x.minCc}<td>${x.dAngle}<td>${x.ms}<td>${x.gt}</tr>`).join('')}</table></div>
+ <div class="card"><h3>Danışıklı Dövüş (Collusion)</h3><table><tr><th>Yönlü Çift<th>Sayı</tr>${Object.entries(pr).map(([k,n])=>`<tr><td>${esc(k.split('>').map(dn).join(' → '))}<td>${n}</tr>`).join('')||'<tr><td colspan="2">Kayıt yok</tr>'}</table><h3>Audit Günlüğü</h3><table>${A.map(e=>`<tr><td>${new Date(e.ts).toLocaleTimeString('tr-TR')}<td>${e.type}<td>${esc(e.pair||e.pin||e.zone||'')}</tr>`).join('')}</table></div>
+ <div class="card"><h3>Hata Günlüğü (${errs.length})</h3>${errs.slice(-5).map(e=>`<div style="color:var(--r)">${e.k}: ${esc(e.m)}</div>`).join('')||'<div style="color:var(--m)">Hata yok.</div>'}</div>
+ <div class="card"><h3>Hafta 1 · Teknik Kontrol</h3><p style="color:var(--m);margin:3px 0">Otomatik kontroller prototip fonksiyonlarını ve cihaz API desteğini inceler; gerçek okul pilotunun yerine geçmez.</p><button class="p" data-a="checks" style="width:100%">Hafta 1 Testlerini Çalıştır</button><div id="diag" style="margin-top:8px;color:var(--m)">Testler henüz çalıştırılmadı.</div></div>
+ <div class="card"><h3>Gerçek Okul Krokilerini Yükle</h3><p style="color:var(--m);margin:3px 0">Saha ekibinden gelen kat/avlu PNG, JPG veya WebP görsellerini seçin. Görseller yalnızca bu cihazın tarayıcı depolamasında tutulur; sunucuya yüklenmez.</p><select id="planzone" style="width:100%;margin:4px 0">${Object.entries(C.zones).map(([k,v])=>`<option value="${k}" ${S.planZone===k?'selected':''}>${esc(v.name)}</option>`).join('')}</select><input type="file" id="planfile" accept="image/png,image/jpeg,image/webp" style="width:100%;padding:8px;height:auto"><div class="row" style="padding:4px 0"><span class="bd">Yüklü kroki: ${Object.keys(floorPlans).length}/${Object.keys(C.zones).length}</span><button data-a="planremove">Seçili krokisini kaldır</button></div><div style="color:var(--a);font-size:11px">Okul krokileri güvenlik açısından hassas olabilir. Yalnızca yetkili ekibin paylaşmasına izin verdiği görselleri kullanın.</div></div>
+ <div class="card"><h3>GeoJSON Poligon (geojson.io)</h3><textarea id="gj" rows="5" placeholder="Polygon, Feature veya FeatureCollection" style="width:100%;background:var(--bg);color:inherit;border:1px solid var(--b);border-radius:8px"></textarea><button class="p" data-a="gjapply" style="width:100%;margin-top:4px">Poligonu Uygula</button></div><div class="card"><div style="color:var(--a);margin-bottom:4px">Outbox yerel demo kuyruğudur; kayıtlar hiçbir sunucuya gönderilmez ve kuyruk temizleme düğmesi veriyi silmez.</div><div class="g2"><button data-a="csvp">pins.csv</button><button data-a="csvv">verifications.csv</button><button data-a="csva">audit_events.csv</button><button data-a="jsonp">pins.json</button><button data-a="jsonv">verifications.json</button><button data-a="jsona">audit_events.json</button><button data-a="obadd">Outbox Kaydı Ekle</button><button data-a="obflush">Outbox Boşalt (Simülasyon)</button><button data-a="reset">Veri Sıfırla</button></div></div>`}
+function dl(name,blob){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click()}
+function csv(name,rows){if(!rows.length)rows=[{empty:''}];const k=Object.keys(rows[0]),e=v=>`"${String(v==null?'':v).replace(/"/g,'""')}"`,t=[k.join(',')].concat(rows.map(r=>k.map(x=>e(r[x])).join(','))).join('\n');
+ dl(name,new Blob(['\ufeff'+t],{type:'text/csv;charset=utf-8'}))}
+function jsonOut(name,obj){dl(name,new Blob([JSON.stringify(obj,null,2)],{type:'application/json;charset=utf-8'}))}
+
+const acts={zone(v){S.zone=v;render()},tab(v){closeModal();S.tab=v;render()},nav(v){closeModal();S.view=v;render()},
+ qr(){openQrScanner()},qrdemo(){const z=S.zone;S.qr[z]=true;DB.audit_events.insert({type:'QR_DEMO_BYPASS',zone:z,user:S.user});toast('DEMO: QR geçişi simüle edildi; fiziksel kod taranmadı.');render()},qrmanual(){const v=$('#qrmanual')?.value;if(!acceptQr(v,qrZone||S.zone))toast('Kod doğrulanamadı; kat QR kodunu kontrol edin.')},checks(){const r=runWeek1Checks();toast(r.passed+'/'+r.total+' teknik kontrol geçti.')},planremove(){delete floorPlans[S.planZone];try{localStorage.setItem(FLOORPLAN_KEY,JSON.stringify(floorPlans))}catch(e){logErr('floorplans',e)}toast('Seçili kroki kaldırıldı.');render()},
+ pin(v){openDrawer(v)},clean(v){const[i,m]=v.split('|');startClean(i,m,false,false)},tf(v){setFrame(v)},run(){runVerify()},
+ close(){closeModal()},
+ camtoggle(){if(!$('#md').classList.contains('on'))return;if(S.v){if(S.v.running)return toast('Doğrulama sürerken kamera değiştirilemez.');startClean(S.v.pin.id,S.v.mode,S.v.live,true)}else if(S.sp){spotCam(S.sp.src==='real')}},
+ gm(v){S.gm=v;sendGeo(v,true)},g1(){sendGeo(S.gm,false)},g3(){for(let i=0;i<3;i++)sendGeo('OUT',false)},realgps(){readRealGPS()},
+ sd(v){if(!S.sp)return;S.sp.den=v;segSel('sd',v);if(S.sp.src==='sim')simSpot()},st(v){if(!S.sp)return;S.sp.tp=v;segSel('st',v);if(S.sp.src==='sim')simSpot()},newf(){if(!S.sp)return;S.sp.bg=Math.floor(Math.random()*9e4)+1;S.sp.w=Math.floor(Math.random()*9e4)+1;simSpot()},savespot(){saveSpot()},
+ snap(){const s=S.sp;if(!s||!s.src)return toast('Kamera hazırlanıyor.');let c;if(s.src==='real'){if(!Cam.video||!Cam.video.videoWidth)return toast('Kamera görüntüsü hazır değil.');c=camGrab()}else{c=mkc(s.frame.width,s.frame.height);c.getContext('2d').drawImage(s.frame,0,0)}camStop();s.shot=c;maskUI()},
+ fx(v){if(!S.sp)return;S.sp.fx=v;segSel('fx',v)},mundo(){const s=S.sp;if(s&&s.work&&s.shot)s.work.getContext('2d').drawImage(s.shot,0,0)},retake(){if(S.sp)spotCam(S.sp.src==='sim')},
+ gjapply(){try{const r=parsePoly($('#gj').value);C.routes.pilot_street.polygon=r;C.routes.pilot_street.isPlaceholder=false;try{localStorage.setItem('ecohunt_poly',JSON.stringify(r))}catch(e){logErr('storage',e)}
+  const g=GeoEngine.st;g.buf=[];g.out=0;g.inCnt=0;g.state='IN';S.gm='IN';S.pd=true;sendGeo('IN',true);toast('Poligon uygulandı ('+r.length+' köşe).');render()}catch(e){logErr('geojson',e);toast(e.message)}},
+ privacy(){C.privacyMode=C.privacyMode==='anonymous'?'pilot':'anonymous';render()},logout(){stopRealGPS();closeModal();S.user=null;localStorage.removeItem('ecohunt_user');render()},
+ login(){closeModal();const id=($('#ln').value.trim()||'Katılımcı_01').replace(/\s+/g,'_').slice(0,24),role=$('#lr').value;ensureProfile(id,$('#lt').value.trim(),role);S.user=id;localStorage.setItem('ecohunt_user',id);$('#login').classList.remove('on');
+  if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission)DeviceOrientationEvent.requestPermission().catch(e=>logErr('orientation',e));render()},
+ reset(){if(!confirm('Tüm yerel veriler seed durumuna döndürülsün mü?'))return;closeModal();DB.reset();S.qr={};if(S.user)ensureProfile(S.user);render()},
+ csvp(){csv('pins.csv',DB.pins.list().map(p=>({id:p.id,zone:p.zone,group:(C.zones[p.zone]||{}).group||'sokak',x:p.x,y:p.y,lat:p.lat,lng:p.lng,spotter:p.spotterId,density:p.density,type:p.type,note:p.note,status:p.status,cleanedBy:p.cleanedBy,beforeHash:p.beforeHash,ts:new Date(p.ts).toISOString()})))},
+ csvv(){csv('verifications.csv',DB.verifications.list())},csva(){csv('audit_events.csv',DB.audit_events.list().map(e=>({ts:new Date(e.ts).toISOString(),type:e.type,detail:JSON.stringify(e)})))},
+ jsonp(){jsonOut('pins.json',DB.pins.list().map(({beforePhoto,...rest})=>rest))},
+ jsonv(){jsonOut('verifications.json',{metrics:metrics(),records:DB.verifications.list()})},
+ jsona(){jsonOut('audit_events.json',DB.audit_events.list())},
+ obadd(){DB.audit_events.insert({type:'OUTBOX_DEMO'});render()},
+ obflush(){if(!navigator.onLine)return toast('Çevrimdışı: kuyruk korunuyor.');toast(DB.db.outbox.length+' kayıt bekliyor. Sunucu bağlantısı olmadığı için kuyruk korunuyor; gönderim yapılmadı.');}};
+document.addEventListener('click',e=>{const a=e.target.closest('[data-a]');if(!a||!acts[a.dataset.a])return;try{acts[a.dataset.a](a.dataset.v)}catch(x){logErr('ui',x);console.error(x)}});
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='planfile'){importFloorPlan(t.files&&t.files[0]);t.value=''}else if(t.id==='planzone'){S.planZone=t.value}});
+document.addEventListener('input',e=>{const t=e.target;if(t.id==='go')$('#gh').style.opacity=t.value/100;else if(t.id==='da')$('#dav').textContent=t.value+'°';else if(t.id==='acc'){S.acc=+t.value;$('#av').textContent=t.value;GeoEngine.reeval(S.acc);updGeo()}else if(t.id==='note'&&S.sp)S.sp.note=t.value;else if(t.id==='br'&&S.sp)S.sp.br=+t.value});
+window.addEventListener('online',()=>{if(S.user)acts.obflush()});
+window.addEventListener('beforeunload',()=>{camStop();stopQr();if(gpsWatchId!==null&&navigator.geolocation)navigator.geolocation.clearWatch(gpsWatchId)});
+
+loadPoly();loadFloorPlans();LocalAdapter.init();if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost'||location.hostname==='127.0.0.1'))navigator.serviceWorker.register('./sw.js').catch(e=>logErr('service-worker',e));S.user=localStorage.getItem('ecohunt_user');if(S.user&&!DB.profiles.get(S.user))S.user=null;else if(S.user&&!DB.profiles.get(S.user).role)ensureProfile(S.user,DB.profiles.get(S.user).team,'operator');
+GeoEngine.feed(geoBase('IN'),6,'IN',true);render();
+</script></body></html>
